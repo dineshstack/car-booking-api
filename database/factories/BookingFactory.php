@@ -6,6 +6,7 @@ use App\Enums\BookingStatus;
 use App\Models\Booking;
 use App\Models\Car;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -22,7 +23,7 @@ class BookingFactory extends Factory
             'user_id' => User::factory(),
             'car_id' => Car::factory(),
             'starts_at' => now()->addDay()->startOfHour(),
-            'ends_at' => fn (array $attributes) => $attributes['starts_at']->copy()->addDays(2),
+            'ends_at' => fn (array $attributes) => Carbon::parse($attributes['starts_at'])->addDays(2),
             'total_fils' => fake()->numberBetween(20_000, 100_000),
             'status' => BookingStatus::Pending,
         ];
