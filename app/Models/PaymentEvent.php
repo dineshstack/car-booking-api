@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['event_id', 'type', 'booking_id', 'payload', 'processed_at'])]
 class PaymentEvent extends Model
 {
+    public const string PAYMENT_SUCCEEDED = 'payment.succeeded';
+
     /** @return BelongsTo<Booking, $this> */
     public function booking(): BelongsTo
     {

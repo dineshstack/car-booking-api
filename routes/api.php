@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Api\BookingController;
+use App\Http\Controllers\Api\PaymentWebhookController;
+use App\Http\Middleware\VerifyPaymentSignature;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth:sanctum')->group(function () {
@@ -12,3 +14,7 @@ Route::middleware('auth:sanctum')->group(function () {
         ->can('cancel', 'booking')
         ->name('bookings.cancel');
 });
+
+Route::post('webhooks/payments', PaymentWebhookController::class)
+    ->middleware(VerifyPaymentSignature::class)
+    ->name('webhooks.payments');

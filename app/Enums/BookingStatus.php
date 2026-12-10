@@ -30,6 +30,16 @@ enum BookingStatus: string
         return [self::Pending, self::Confirmed];
     }
 
+    /**
+     * Statuses a successful payment may move to paid.
+     *
+     * @return list<self>
+     */
+    public static function payable(): array
+    {
+        return [self::Pending, self::Confirmed];
+    }
+
     public function isCancellable(): bool
     {
         return in_array($this, self::cancellable(), true);
