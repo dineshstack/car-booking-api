@@ -1,58 +1,73 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Mini car-booking API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Laravel 13, Sanctum, SQLite, Pest.
 
-## About Laravel
-
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
-
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Run it
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+composer install
+cp .env.example .env            # then set PAYMENT_WEBHOOK_SECRET
+php artisan key:generate
+touch database/database.sqlite
+php artisan migrate --seed      # prints an API token for alice@ and bob@example.com
+php artisan serve
+php artisan queue:work          # processes payment webhooks
+php artisan schedule:work       # runs bookings:expire every minute
+php artisan test
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+## Endpoints
 
-## Contributing
+| Method | Path | Auth | Responses |
+|---|---|---|---|
+| GET | `/api/cars/available?starts_at=&ends_at=&per_page=` | Bearer token | 200 (paginated), 422 |
+| POST | `/api/bookings` `{car_id, starts_at, ends_at}` | Bearer token | 201, 409 car taken, 422, 429 |
+| POST | `/api/bookings/{id}/cancel` | Bearer token | 200, 403 not yours, 409 not cancellable, 404 |
+| POST | `/api/webhooks/payments` | `X-Signature` HMAC | 200 (new or duplicate), 401, 422 |
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Sending a signed webhook by hand:
 
-## Code of Conduct
+```bash
+BODY='{"event_id":"evt_123","type":"payment.succeeded","booking_id":1}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | awk '{print $NF}')
+curl -X POST localhost:8000/api/webhooks/payments \
+  -H 'Content-Type: application/json' -H "X-Signature: $SIG" -d "$BODY"
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Assumptions
 
-## Security Vulnerabilities
+- **Time.** Stored and returned in UTC. Clients send ISO 8601; an offset such as `+04:00` is converted, and a time without one is read as UTC.
+- **Ranges are half-open** `[starts_at, ends_at)`. A car returned at 10:00 can be picked up again at 10:00.
+- **Price** = days × `daily_rate_fils`, where every started 24-hour period is a day (minimum 1). Money is AED, stored as integer fils.
+- **Which bookings hold a car:** `pending`, `confirmed` and `paid`. `cancelled` and `expired` free it. An unpaid booking holds the car for at most 30 minutes, plus up to 1 minute until the scheduler runs.
+- **Statuses.** New bookings start `pending`, and a successful payment moves them to `paid`. `confirmed` is for bookings confirmed without online payment (for example corporate accounts); no endpoint sets it here.
+- **Cancel** is for the owner only (403 for anyone else), and only while the booking is `pending` or `confirmed` (409 otherwise). Cancelling a paid booking needs a refund flow, which is out of scope.
+- **Webhook.** Only `payment.succeeded` changes a booking; other event types are stored and marked processed. A payment for a booking that is already cancelled or expired is not applied. It is logged as a warning so someone can issue a refund.
+- **Limits.** Cars in `maintenance` are neither listed nor bookable. Booking attempts are limited to 10 a minute per user.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Design notes
 
-## License
+- **Thin controllers.** Validation lives in Form Requests, authorization in `BookingPolicy` (on the route via `->can()`), business rules in `app/Actions`, and output shape in API Resources.
+- **No double booking.** `CreateBooking` locks the car row (`lockForUpdate`) inside `DB::transaction()`, re-checks for overlaps, then inserts.
+  - It locks the car rather than the bookings because you cannot lock a row that does not exist yet. The car row works as a per-car mutex.
+  - SQLite has no row locks (Laravel drops `FOR UPDATE`), but it allows only one writer at a time. A concurrent duplicate therefore fails rather than double-booking. On MySQL or Postgres the row lock turns it into a clean 409.
+- **One overlap rule.** The `Booking::blocking()` and `Booking::overlapping()` scopes are used by both booking and search. The `(car_id, starts_at, ends_at)` index serves that query, and `(status, created_at)` serves the expire command.
+- **Idempotent webhook.**
+  - The HMAC is checked with `hash_equals` against the raw body, and a missing secret rejects every request.
+  - `event_id` has a unique index. `createOrFirst()` inserts first and falls back to the existing row on a unique violation, so two simultaneous deliveries cannot both pass.
+  - The job is queued in the same transaction. With the database queue, the event and its job commit together.
+  - The job itself is safe to retry: it locks the event and skips it if `processed_at` is already set.
+- **Race-safe status changes.** Cancel, mark-paid and expire each use a conditional `UPDATE … WHERE status IN (…)`, so one of them never overwrites another's result.
+- **No N+1.** `Model::shouldBeStrict()` outside production makes lazy loading throw, and a test checks that the search runs the same number of queries for 2 cars as for 10.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## What I'd add next
+
+- Postgres exclusion constraint (`EXCLUDE USING gist (car_id WITH =, tsrange(starts_at, ends_at) WITH &&)`) as a database-level guarantee.
+- An `Idempotency-Key` header on `POST /bookings`, so a client retrying after a timeout doesn't create a second booking.
+- A timestamp in the webhook signature to reject replays older than 5 minutes.
+- If the queue moves to Redis or SQS: dispatch `afterCommit()` plus a sweeper that re-queues events with no `processed_at`.
+- A refund flow for late payments and for cancelling paid bookings.
+- Booking rules: maximum length, minimum lead time, branch opening hours, one-way rentals.
+- Return 404 instead of 403 for other users' bookings, or use UUIDs, so IDs can't be enumerated.
+- A concurrency test against MySQL in CI that fires parallel requests.
+- OpenAPI docs, a `/api/v1` prefix, and Sanctum token abilities and expiry.
