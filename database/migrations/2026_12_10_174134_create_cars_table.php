@@ -5,7 +5,8 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-return new class extends Migration {
+return new class extends Migration
+{
     /**
      * Run the migrations.
      */
@@ -15,8 +16,8 @@ return new class extends Migration {
             $table->id();
             $table->foreignId('branch_id')->constrained()->restrictOnDelete();
             $table->string('plate')->unique();
-            $table->string('model')->nullable();
-            $table->unsignedInteger('daily_rate_fils')->default(0);
+            $table->string('model');
+            $table->unsignedInteger('daily_rate_fils');
             $table->string('status')->default(CarStatus::Active->value);
             $table->timestamps();
         });

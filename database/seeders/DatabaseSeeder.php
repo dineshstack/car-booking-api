@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\Branch;
 use App\Models\Car;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
@@ -11,19 +12,14 @@ class DatabaseSeeder extends Seeder
 {
     use WithoutModelEvents;
 
-    /**
-     * Seed the application's database.
-     */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        $branch = \App\Models\Branch::factory()->create([
-            'name' => 'Main Branch',
+        $branch = Branch::factory()->create([
+            'name' => 'Dubai Marina',
             'city' => 'Dubai',
         ]);
 
-        Car::factory(10)->for($branch)->create();
+        Car::factory()->count(5)->for($branch)->create();
 
         foreach (['alice@example.com', 'bob@example.com'] as $email) {
             $user = User::factory()->create(['email' => $email]);

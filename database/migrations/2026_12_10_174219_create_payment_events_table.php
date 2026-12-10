@@ -4,7 +4,8 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-return new class extends Migration {
+return new class extends Migration
+{
     /**
      * Run the migrations.
      */
@@ -12,7 +13,7 @@ return new class extends Migration {
     {
         Schema::create('payment_events', function (Blueprint $table) {
             $table->id();
-            $table->string('event_id');
+            $table->string('event_id')->unique();
             $table->string('type');
             $table->foreignId('booking_id')->constrained()->restrictOnDelete();
             $table->json('payload')->nullable();
