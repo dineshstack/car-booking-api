@@ -47,6 +47,19 @@ it('rejects a request without a valid signature', function (string $signature) {
     'missing signature' => '',
 ]);
 
+it('rejects every request when the webhook secret is not configured', function () {
+    config(['services.payments.webhook_secret' => null]);
+
+    // With no secret, anyone can compute an HMAC with an empty key. It must still fail.
+    $payload = paymentSucceeded($this->booking);
+    $signedWithEmptyKey = hash_hmac('sha256', json_encode($payload), '');
+
+    sendWebhook($payload, $signedWithEmptyKey)->assertUnauthorized();
+
+    expect(PaymentEvent::count())->toBe(0)
+        ->and($this->booking->fresh()->status)->toBe(BookingStatus::Pending);
+});
+
 it('stores and queues a duplicate delivery only once', function () {
     Queue::fake();
 
