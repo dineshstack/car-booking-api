@@ -3,13 +3,15 @@
 namespace App\Http\Requests;
 
 use App\Enums\CarStatus;
-use Carbon\CarbonImmutable;
+use App\Http\Requests\Concerns\HasBookingDates;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class StoreBookingRequest extends FormRequest
 {
+    use HasBookingDates;
+
     /**
      * Any authenticated customer may book; auth:sanctum on the route checks that.
      */
@@ -42,18 +44,5 @@ class StoreBookingRequest extends FormRequest
         return [
             'car_id.exists' => 'The selected car does not exist or cannot be rented.',
         ];
-    }
-
-    /**
-     * Dates are stored in UTC. Clients may send any ISO 8601 offset.
-     */
-    public function startsAt(): CarbonImmutable
-    {
-        return $this->date('starts_at')->toImmutable()->utc();
-    }
-
-    public function endsAt(): CarbonImmutable
-    {
-        return $this->date('ends_at')->toImmutable()->utc();
     }
 }
