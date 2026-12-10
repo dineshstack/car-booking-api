@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\CancelBooking;
 use App\Actions\CreateBooking;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreBookingRequest;
 use App\Http\Resources\BookingResource;
+use App\Models\Booking;
 
 class BookingController extends Controller
 {
@@ -22,5 +24,13 @@ class BookingController extends Controller
         );
 
         return BookingResource::make($booking);
+    }
+
+    /**
+     * BookingPolicy::cancel() runs before this, via ->can() on the route.
+     */
+    public function cancel(Booking $booking, CancelBooking $cancelBooking): BookingResource
+    {
+        return BookingResource::make($cancelBooking->handle($booking));
     }
 }
