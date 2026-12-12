@@ -7,7 +7,8 @@ use App\Actions\DeleteProfile;
 use App\Actions\UpdateProfile;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ListProfilesRequest;
-use App\Http\Requests\ProfileRequest;
+use App\Http\Requests\StoreProfileRequest;
+use App\Http\Requests\UpdateProfileRequest;
 use App\Http\Resources\ProfileResource;
 use App\Models\Profile;
 use App\Repositories\Contracts\ProfileRepository;
@@ -23,7 +24,7 @@ class ProfileController extends Controller
         );
     }
 
-    public function store(ProfileRequest $request, CreateProfile $createProfile): ProfileResource
+    public function store(StoreProfileRequest $request, CreateProfile $createProfile): ProfileResource
     {
         return ProfileResource::make($createProfile->handle($request->validated()));
     }
@@ -33,7 +34,7 @@ class ProfileController extends Controller
         return ProfileResource::make($profile);
     }
 
-    public function update(ProfileRequest $request, Profile $profile, UpdateProfile $updateProfile): ProfileResource
+    public function update(UpdateProfileRequest $request, Profile $profile, UpdateProfile $updateProfile): ProfileResource
     {
         return ProfileResource::make($updateProfile->handle($profile, $request->validated()));
     }

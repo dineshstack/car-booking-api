@@ -138,13 +138,7 @@ it('accepts names in any script', function () {
     expect(Profile::sole()->last_name)->toBe('විජේතුංග');
 });
 
-it('returns 422 for a bad field', function (string $field, mixed $value) {
-    $this->postJson('/api/v1/profiles', profileData([$field => $value]))
-        ->assertUnprocessable()
-        ->assertOnlyJsonValidationErrors($field);
-
-    expect(Profile::count())->toBe(0);
-})->with([
+dataset('bad fields', [
     'blank first name' => ['first_name', '   '],
     'last name too long' => ['last_name', str_repeat('a', 101)],
     'email without a domain' => ['email', 'sara@localhost'],
@@ -162,8 +156,31 @@ it('returns 422 for a bad field', function (string $field, mixed $value) {
     'country name' => ['nationality', 'Sri Lanka'],
     'country code that does not exist' => ['nationality', 'XX'],
     'nationality as a list' => ['nationality', ['AE']],
-    'user that does not exist' => ['user_id', 999999],
 ]);
+
+it('returns 422 for a bad field', function (string $field, mixed $value) {
+    $this->postJson('/api/v1/profiles', profileData([$field => $value]))
+        ->assertUnprocessable()
+        ->assertOnlyJsonValidationErrors($field);
+
+    expect(Profile::count())->toBe(0);
+})->with('bad fields');
+
+it('returns 422 for a bad field on update', function (string $field, mixed $value) {
+    $profile = Profile::factory()->create(['first_name' => 'Before']);
+
+    $this->patchJson("/api/v1/profiles/{$profile->id}", profileData([$field => $value]))
+        ->assertUnprocessable()
+        ->assertOnlyJsonValidationErrors($field);
+
+    expect($profile->fresh()->first_name)->toBe('Before');
+})->with('bad fields');
+
+it('returns 422 for a user that does not exist', function () {
+    $this->postJson('/api/v1/profiles', profileData(['user_id' => 999999]))
+        ->assertUnprocessable()
+        ->assertOnlyJsonValidationErrors('user_id');
+});
 
 it('returns 422 when a field is missing', function (string $field) {
     $this->postJson('/api/v1/profiles', Arr::except(profileData(), $field))
@@ -171,13 +188,7 @@ it('returns 422 when a field is missing', function (string $field) {
         ->assertOnlyJsonValidationErrors($field);
 })->with(['first_name', 'last_name', 'email', 'phone', 'birthday', 'age', 'gender', 'nationality']);
 
-it('returns 422 for an unsafe or unusable picture', function (Closure $file) {
-    $this->postJson('/api/v1/profiles', profileData(['profile_picture' => $file()]))
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors('profile_picture');
-
-    expect(Storage::allFiles())->toBe([]);
-})->with([
+dataset('bad pictures', [
     'PHP script named .jpg' => [fn () => realUpload('me.jpg', '<?php echo 1;')],
     'SVG' => [fn () => realUpload('me.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>')],
     'GIF' => [fn () => picture('me.gif')],
@@ -185,6 +196,24 @@ it('returns 422 for an unsafe or unusable picture', function (Closure $file) {
     'under 100 pixels' => [fn () => UploadedFile::fake()->image('me.jpg', 99, 300)],
     'over 4000 pixels' => [fn () => UploadedFile::fake()->image('me.png', 4001, 100)],
 ]);
+
+it('returns 422 for an unsafe or unusable picture', function (Closure $file) {
+    $this->postJson('/api/v1/profiles', profileData(['profile_picture' => $file()]))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('profile_picture');
+
+    expect(Storage::allFiles())->toBe([]);
+})->with('bad pictures');
+
+it('returns 422 for an unsafe or unusable picture on update', function (Closure $file) {
+    $profile = Profile::factory()->create();
+
+    $this->patchJson("/api/v1/profiles/{$profile->id}", ['profile_picture' => $file()])
+        ->assertUnprocessable()
+        ->assertOnlyJsonValidationErrors('profile_picture');
+
+    expect(Storage::allFiles())->toBe([]);
+})->with('bad pictures');
 
 it('allows one profile per user and one per email', function () {
     Profile::factory()->for($this->user)->create(['email' => 'sara@example.com']);
