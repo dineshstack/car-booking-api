@@ -47,17 +47,22 @@ curl -X POST localhost:8000/api/webhooks/payments \
 
 ## Design notes
 
-- **Thin controllers.** Validation lives in Form Requests, authorization in `BookingPolicy` (on the route via `->can()`), business rules in `app/Actions`, and output shape in API Resources.
-- **No double booking.** `CreateBooking` locks the car row (`lockForUpdate`) inside `DB::transaction()`, re-checks for overlaps, then inserts.
+- **Thin controllers.** Validation lives in Form Requests, authorization in `BookingPolicy` (on the route via `->can()`), business rules in `app/Actions`, database queries in `app/Repositories`, and output shape in API Resources.
+- **Repositories.** Actions, the job, the command and the search controller depend on the interfaces in `app/Repositories/Contracts`. `AppServiceProvider::$bindings` maps each one to its Eloquent class.
+  - Methods are named after what the app needs (`carIsTakenBetween`, `transition`, `recordOnce`), so there is no generic `all()`/`update()` base class.
+  - Transactions stay in the actions and the job, because one transaction spans more than one repository call.
+  - Repositories return Eloquent models, which API Resources, policies and the queue already work with. The interfaces hide the queries, not Eloquent itself.
+  - Route model binding and the `exists` validation rules still query through Laravel directly.
+- **No double booking.** `CreateBooking` locks the car row (`CarRepository::findAndLock()`, which uses `lockForUpdate`) inside `DB::transaction()`, re-checks for overlaps, then inserts.
   - It locks the car rather than the bookings because you cannot lock a row that does not exist yet. The car row works as a per-car mutex.
   - SQLite has no row locks (Laravel drops `FOR UPDATE`), but it allows only one writer at a time. A concurrent duplicate therefore fails rather than double-booking. On MySQL or Postgres the row lock turns it into a clean 409.
-- **One overlap rule.** The `Booking::blocking()` and `Booking::overlapping()` scopes are used by both booking and search. The `(car_id, starts_at, ends_at)` index serves that query, and `(status, created_at)` serves the expire command.
+- **One overlap rule.** The `Booking::blocking()` and `Booking::overlapping()` scopes are shared by the booking and car repositories, so booking and search apply the same rule. The `(car_id, starts_at, ends_at)` index serves that query, and `(status, created_at)` serves the expire command.
 - **Idempotent webhook.**
   - The HMAC is checked with `hash_equals` against the raw body, and a missing secret rejects every request.
   - `event_id` has a unique index. `createOrFirst()` inserts first and falls back to the existing row on a unique violation, so two simultaneous deliveries cannot both pass.
   - The job is queued in the same transaction. With the database queue, the event and its job commit together.
   - The job itself is safe to retry: it locks the event and skips it if `processed_at` is already set.
-- **Race-safe status changes.** Cancel, mark-paid and expire each use a conditional `UPDATE … WHERE status IN (…)`, so one of them never overwrites another's result.
+- **Race-safe status changes.** Cancel and mark-paid go through `BookingRepository::transition()`, a conditional `UPDATE … WHERE status IN (…)`, and expire uses the same kind of update. One of them never overwrites another's result.
 - **No N+1.** `Model::shouldBeStrict()` outside production makes lazy loading throw, and a test checks that the search runs the same number of queries for 2 cars as for 10.
 
 ## What I'd add next

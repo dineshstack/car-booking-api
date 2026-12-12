@@ -1,6 +1,8 @@
 <?php
 
+use App\Actions\CancelBooking;
 use App\Enums\BookingStatus;
+use App\Exceptions\BookingConflict;
 use App\Models\Booking;
 use App\Models\User;
 use Laravel\Sanctum\Sanctum;
@@ -38,4 +40,13 @@ it('returns 404 for a booking that does not exist', function () {
     Sanctum::actingAs(User::factory()->create());
 
     $this->postJson('/api/bookings/999/cancel')->assertNotFound();
+});
+
+it('does not overwrite a payment that lands after the policy check', function () {
+    // $booking still says pending in memory, as it would right after the policy ran.
+    $booking = Booking::factory()->create();
+    Booking::whereKey($booking->id)->update(['status' => BookingStatus::Paid]);
+
+    expect(fn () => app(CancelBooking::class)->handle($booking))->toThrow(BookingConflict::class)
+        ->and($booking->fresh()->status)->toBe(BookingStatus::Paid);
 });

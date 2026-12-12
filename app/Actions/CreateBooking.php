@@ -2,41 +2,47 @@
 
 namespace App\Actions;
 
-use App\Enums\BookingStatus;
 use App\Enums\CarStatus;
 use App\Exceptions\BookingConflict;
 use App\Models\Booking;
-use App\Models\Car;
 use App\Models\User;
+use App\Repositories\Contracts\BookingRepository;
+use App\Repositories\Contracts\CarRepository;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
-final class CreateBooking
+final readonly class CreateBooking
 {
+    public function __construct(
+        private CarRepository $cars,
+        private BookingRepository $bookings,
+    ) {}
+
     /**
      * @throws BookingConflict when the car is not free for the whole range
      */
     public function handle(User $user, int $carId, CarbonImmutable $startsAt, CarbonImmutable $endsAt): Booking
     {
+        // The transaction lives here, not in a repository, because it spans two of them.
         return DB::transaction(function () use ($user, $carId, $startsAt, $endsAt): Booking {
             // Lock the car row. A second request for the same car waits here until
             // this transaction commits, so the check below and the insert act as one step.
-            $car = Car::query()->lockForUpdate()->findOrFail($carId);
+            $car = $this->cars->findAndLock($carId);
 
             $isTaken = $car->status !== CarStatus::Active
-                || $car->bookings()->blocking()->overlapping($startsAt, $endsAt)->exists();
+                || $this->bookings->carIsTakenBetween($car->id, $startsAt, $endsAt);
 
             if ($isTaken) {
                 throw BookingConflict::carUnavailable();
             }
 
-            return $user->bookings()->create([
-                'car_id' => $car->id,
-                'starts_at' => $startsAt,
-                'ends_at' => $endsAt,
-                'total_fils' => $this->rentalDays($startsAt, $endsAt) * $car->daily_rate_fils,
-                'status' => BookingStatus::Pending,
-            ]);
+            return $this->bookings->createPending(
+                userId: $user->id,
+                carId: $car->id,
+                startsAt: $startsAt,
+                endsAt: $endsAt,
+                totalFils: $this->rentalDays($startsAt, $endsAt) * $car->daily_rate_fils,
+            );
         });
     }
 

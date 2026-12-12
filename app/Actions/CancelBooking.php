@@ -5,25 +5,27 @@ namespace App\Actions;
 use App\Enums\BookingStatus;
 use App\Exceptions\BookingConflict;
 use App\Models\Booking;
+use App\Repositories\Contracts\BookingRepository;
 
-final class CancelBooking
+final readonly class CancelBooking
 {
+    public function __construct(private BookingRepository $bookings) {}
+
     /**
      * @throws BookingConflict when the booking left a cancellable status after the policy check
      */
     public function handle(Booking $booking): Booking
     {
-        // A conditional update, not read-then-write: if the payment webhook marked the
-        // booking paid a moment ago, no row matches and we never overwrite "paid".
-        $cancelled = Booking::query()
-            ->whereKey($booking->id)
-            ->whereIn('status', BookingStatus::cancellable())
-            ->update(['status' => BookingStatus::Cancelled]);
+        $cancelled = $this->bookings->transition(
+            $booking->id,
+            from: BookingStatus::cancellable(),
+            to: BookingStatus::Cancelled,
+        );
 
-        if ($cancelled === 0) {
+        if (! $cancelled) {
             throw BookingConflict::notCancellable();
         }
 
-        return $booking->refresh();
+        return $this->bookings->findOrFail($booking->id);
     }
 }

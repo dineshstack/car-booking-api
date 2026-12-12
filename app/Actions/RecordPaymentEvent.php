@@ -3,11 +3,13 @@
 namespace App\Actions;
 
 use App\Jobs\MarkBookingAsPaid;
-use App\Models\PaymentEvent;
+use App\Repositories\Contracts\PaymentEventRepository;
 use Illuminate\Support\Facades\DB;
 
-final class RecordPaymentEvent
+final readonly class RecordPaymentEvent
 {
+    public function __construct(private PaymentEventRepository $paymentEvents) {}
+
     /**
      * Store a webhook event once and queue its processing.
      *
@@ -17,15 +19,9 @@ final class RecordPaymentEvent
     public function handle(string $eventId, string $type, int $bookingId, array $payload): bool
     {
         return DB::transaction(function () use ($eventId, $type, $bookingId, $payload): bool {
-            // The unique index on event_id is the real guard. createOrFirst() tries the
-            // INSERT first and, on a unique violation, returns the row already there,
-            // so two simultaneous deliveries of one event cannot both get through.
-            $event = PaymentEvent::createOrFirst(
-                ['event_id' => $eventId],
-                ['type' => $type, 'booking_id' => $bookingId, 'payload' => $payload],
-            );
+            $event = $this->paymentEvents->recordOnce($eventId, $type, $bookingId, $payload);
 
-            if (! $event->wasRecentlyCreated) {
+            if ($event === null) {
                 return false;
             }
 

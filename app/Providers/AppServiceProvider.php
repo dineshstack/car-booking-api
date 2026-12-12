@@ -2,6 +2,12 @@
 
 namespace App\Providers;
 
+use App\Repositories\Contracts\BookingRepository;
+use App\Repositories\Contracts\CarRepository;
+use App\Repositories\Contracts\PaymentEventRepository;
+use App\Repositories\Eloquent\EloquentBookingRepository;
+use App\Repositories\Eloquent\EloquentCarRepository;
+use App\Repositories\Eloquent\EloquentPaymentEventRepository;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -11,12 +17,15 @@ use Illuminate\Support\ServiceProvider;
 class AppServiceProvider extends ServiceProvider
 {
     /**
-     * Register any application services.
+     * The implementation the container injects for each repository interface.
+     *
+     * @var array<class-string, class-string>
      */
-    public function register(): void
-    {
-        //
-    }
+    public array $bindings = [
+        CarRepository::class => EloquentCarRepository::class,
+        BookingRepository::class => EloquentBookingRepository::class,
+        PaymentEventRepository::class => EloquentPaymentEventRepository::class,
+    ];
 
     /**
      * Bootstrap any application services.
