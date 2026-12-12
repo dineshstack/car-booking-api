@@ -4,11 +4,13 @@ namespace App\Http\Requests;
 
 use App\Enums\Gender;
 use App\Rules\CountryCode;
+use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\File;
+use Illuminate\Validation\Validator;
 
 /**
  * Creating needs every field. Updating checks only the fields that were sent.
@@ -55,6 +57,11 @@ class ProfileRequest extends FormRequest
                 ...$presence,
                 Rule::date()->format('Y-m-d')->beforeToday()->after(today()->subYears(self::OLDEST_AGE)),
             ],
+            // Sent by the form and saved. A new birthday needs its new age in the same request.
+            'age' => [
+                $profile === null ? 'required' : 'required_with:birthday',
+                'integer', 'between:0,'.self::OLDEST_AGE,
+            ],
             'gender' => [...$presence, Rule::enum(Gender::class)],
             'nationality' => [...$presence, new CountryCode],
 
@@ -71,12 +78,38 @@ class ProfileRequest extends FormRequest
     }
 
     /**
+     * Check that the age and the birthday agree, once each is valid by itself.
+     *
+     * @return list<Closure>
+     */
+    public function after(): array
+    {
+        return [function (Validator $validator): void {
+            if (! $this->has('age') || $validator->errors()->hasAny(['age', 'birthday'])) {
+                return;
+            }
+
+            $birthday = $this->date('birthday') ?? $this->route('profile')->birthday;
+
+            // The form uses the date where the person is, which can be a day away from the
+            // server's UTC date. Near a birthday, the age on either of those days is accepted.
+            $youngest = (int) $birthday->diffInYears(today()->subDay());
+            $oldest = (int) $birthday->diffInYears(today()->addDay());
+
+            if (! in_array($this->integer('age'), [$youngest, $oldest], true)) {
+                $validator->errors()->add('age', 'The age does not match the birthday.');
+            }
+        }];
+    }
+
+    /**
      * @return array<string, string>
      */
     public function messages(): array
     {
         return [
             'user_id.unique' => 'This user already has a profile.',
+            'age.required_with' => 'Send the age together with the new birthday.',
             'phone.regex' => 'The phone must include the country code, such as +971501234567.',
         ];
     }

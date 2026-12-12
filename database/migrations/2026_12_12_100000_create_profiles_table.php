@@ -22,7 +22,6 @@ return new class extends Migration
             $table->string('email', 254)->unique();
             // E.164: "+" and up to 15 digits. A number type would lose the "+" and leading zeros.
             $table->string('phone', 16);
-            // Age is calculated from this and never stored, because a stored age goes out of date.
             $table->date('birthday');
             $table->string('gender', 20);
             $table->char('nationality', 2); // ISO 3166-1 alpha-2, such as AE

@@ -52,7 +52,7 @@ Creating a profile with a picture:
 curl -X POST localhost:8000/api/v1/profiles \
   -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN" \
   -F first_name=Sara -F last_name=Perera -F email=sara@example.com -F phone=+971501234567 \
-  -F birthday=1990-05-20 -F gender=female -F nationality=LK -F profile_picture=@photo.jpg
+  -F birthday=1990-05-20 -F age=36 -F gender=female -F nationality=LK -F profile_picture=@photo.jpg
 ```
 
 Sending a signed webhook by hand:
@@ -172,12 +172,14 @@ For a new repository, create the interface and its class, then add one line to `
 | `email` | `VARCHAR(254)`, unique | Valid address, not used by another profile | 254 is the longest valid address. It is lowercased first, so `Sara@` and `sara@` count as the same one. |
 | `phone` | `VARCHAR(16)` | E.164, such as `+971501234567` | A number type would lose the `+`. Spaces, dashes, dots and brackets are removed and `00` becomes `+`, so every number is stored one way. |
 | `birthday` | `DATE` | `YYYY-MM-DD`, before today, within the last 120 years | A birthday has no time or time zone. |
-| `age` | None | Ignored if sent | Calculated from `birthday` on every read. A stored age is wrong after the next birthday, and MySQL does not allow the current date in a generated column. |
+| `age` | `TINYINT UNSIGNED` | Whole number from 0 to 120 that matches the birthday | The client's form fills it in from the birthday and sends it. `TINYINT` holds 0 to 255 in one byte. |
 | `gender` | `VARCHAR(20)` | `male`, `female`, `other`, `prefer_not_to_say` | The PHP enum holds the list, so a new value needs no `ALTER TABLE`, unlike a MySQL `ENUM`. |
 | `nationality` | `CHAR(2)` | One of the 249 ISO 3166-1 codes, such as `AE` | Free text would give "UAE", "Emirati" and "U.A.E." for one country. The client turns the code into a name in its own language. |
 | `profile_picture` | `VARCHAR(255)` path, nullable | Optional JPG, PNG or WebP, up to 2 MB, 100 to 4000 pixels a side | The file is on a storage disk and the database keeps only its path. The type is read from the content, and SVG is refused because it can carry scripts. |
 
 - **The profile email is not the login email.** It is contact information. Any logged-in user can edit profiles, so if this field changed the login email, one user could take over another's account.
+- **Age and birthday must agree.** A mismatch gets a 422, and changing the birthday means sending the new age too. The client's date can be a day away from the server's UTC date, so within a day of a birthday either age is accepted.
+- **A saved age goes out of date.** It is right when the profile is saved and is not updated on later birthdays. For rules such as a minimum driver age, use the birthday.
 - **Pictures are private.** `profile_picture_url` is a signed link that works for 30 minutes. File names are random, and the client's file name is never used.
 - **Updates are partial.** PUT and PATCH both change only the fields that are sent. Sending `profile_picture` as null removes the picture, and leaving it out keeps it.
 - **Deleting is permanent.** The row and the picture are both removed, because this is personal data. A soft delete would keep it, and would also block the user and email from being used again.
@@ -193,7 +195,7 @@ For a new repository, create the interface and its class, then add one line to `
 - **Cancel** is for the owner only (403 for anyone else), and only while the booking is `pending` or `confirmed` (409 otherwise). Cancelling a paid booking needs a refund flow, which is out of scope.
 - **Webhook.** Only `payment.succeeded` changes a booking; other event types are stored and marked processed. A payment for a booking that is already cancelled or expired is not applied. It is logged as a warning so someone can issue a refund.
 - **Profile access.** Any logged-in user can list, view, change and delete every profile. That keeps the demo simple, but profiles hold personal data, so a real app would limit this to the owner and admins.
-- **Age** uses the UTC date. There is no minimum age on a profile, since a minimum age to rent is a booking rule.
+- **No minimum age** on a profile, since a minimum age to rent is a booking rule.
 - **Limits.** Cars in `maintenance` are neither listed nor bookable. Booking attempts are limited to 10 a minute per user.
 
 ## Design notes
@@ -221,5 +223,6 @@ For a new repository, create the interface and its class, then add one line to `
 - Return 404 instead of 403 for other users' bookings, or use UUIDs, so IDs can't be enumerated.
 - A CI test that fires parallel booking requests. So far that has only been checked by hand.
 - Profiles: a policy limiting access to the owner and admins, phone and email verification, and a queued job that resizes pictures and strips their location data.
-- A minimum driver age, checked against the profile when booking.
+- A minimum driver age, checked against the profile's birthday when booking.
+- A daily command that updates the saved age of everyone whose birthday it is.
 - OpenAPI docs, and Sanctum token abilities and expiry.

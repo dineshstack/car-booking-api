@@ -23,6 +23,7 @@ function profileData(array $changes = []): array
         'email' => 'sara@example.com',
         'phone' => '+971501234567',
         'birthday' => '1990-05-20',
+        'age' => 36,
         'gender' => 'female',
         'nationality' => 'AE',
         ...$changes,
@@ -76,23 +77,46 @@ it('creates a profile for another user when user_id is given', function () {
         ->assertJsonPath('data.profile_picture_url', null);
 });
 
-it('works out the age from the birthday', function (string $today, string $birthday, int $age) {
-    $this->travelTo($today);
-    $profile = Profile::factory()->create(['birthday' => $birthday]);
-
-    $this->getJson("/api/v1/profiles/{$profile->id}")->assertOk()->assertJsonPath('data.age', $age);
-})->with([
-    'day before the birthday' => ['2026-05-19 23:59:59', '1990-05-20', 35],
-    'on the birthday' => ['2026-05-20 00:00:00', '1990-05-20', 36],
-    'leap day, 28 February' => ['2026-02-28 12:00:00', '2000-02-29', 25],
-    'leap day, 1 March' => ['2026-03-01 12:00:00', '2000-02-29', 26],
-]);
-
-it('ignores an age sent by the client', function () {
-    $this->postJson('/api/v1/profiles', profileData(['age' => 99]))
+it('saves the age that was sent', function () {
+    $this->postJson('/api/v1/profiles', profileData(['age' => '36']))
         ->assertCreated()
         ->assertJsonPath('data.age', 36);
+
+    $this->assertDatabaseHas('profiles', ['birthday' => '1990-05-20', 'age' => 36]);
 });
+
+it('accepts an age only when it matches the birthday', function (string $today, int $age, bool $accepted) {
+    $this->travelTo($today);
+
+    $response = $this->postJson('/api/v1/profiles', profileData(['birthday' => '1990-05-20', 'age' => $age]));
+
+    $accepted
+        ? $response->assertCreated()
+        : $response->assertUnprocessable()->assertOnlyJsonValidationErrors('age');
+})->with([
+    'too young' => ['2026-12-12 09:00:00', 35, false],
+    'too old' => ['2026-12-12 09:00:00', 37, false],
+    'new age, already the birthday in Dubai' => ['2026-05-19 21:00:00', 36, true],
+    'old age, still the day before in New York' => ['2026-05-20 02:00:00', 35, true],
+    'new age two days early' => ['2026-05-18 12:00:00', 36, false],
+    'old age two days late' => ['2026-05-22 12:00:00', 35, false],
+]);
+
+it('keeps the age and birthday in step when updating', function (array $change, ?string $error) {
+    $profile = Profile::factory()->create(['birthday' => '1990-05-20']);
+
+    $response = $this->patchJson("/api/v1/profiles/{$profile->id}", $change);
+
+    $error === null
+        ? $response->assertOk()->assertJson(['data' => $change])
+        : $response->assertUnprocessable()->assertOnlyJsonValidationErrors($error);
+})->with([
+    'both' => [['birthday' => '2000-01-01', 'age' => 26], null],
+    'birthday without its age' => [['birthday' => '2000-01-01'], 'age'],
+    'age that matches the saved birthday' => [['age' => 36], null],
+    'age that does not match the saved birthday' => [['age' => 26], 'age'],
+    'empty age' => [['age' => null], 'age'],
+]);
 
 it('brings email, phone and nationality to one format', function (string $phone) {
     $this->postJson('/api/v1/profiles', profileData([
@@ -131,6 +155,9 @@ it('returns 422 for a bad field', function (string $field, mixed $value) {
     'birthday over 120 years ago' => ['birthday', '1906-12-11'],
     'birthday in another format' => ['birthday', '20/05/1990'],
     'birthday that does not exist' => ['birthday', '2001-02-29'],
+    'age that is not a number' => ['age', 'thirty'],
+    'negative age' => ['age', -1],
+    'age with decimals' => ['age', 36.5],
     'unknown gender' => ['gender', 'f'],
     'country name' => ['nationality', 'Sri Lanka'],
     'country code that does not exist' => ['nationality', 'XX'],
@@ -142,7 +169,7 @@ it('returns 422 when a field is missing', function (string $field) {
     $this->postJson('/api/v1/profiles', Arr::except(profileData(), $field))
         ->assertUnprocessable()
         ->assertOnlyJsonValidationErrors($field);
-})->with(['first_name', 'last_name', 'email', 'phone', 'birthday', 'gender', 'nationality']);
+})->with(['first_name', 'last_name', 'email', 'phone', 'birthday', 'age', 'gender', 'nationality']);
 
 it('returns 422 for an unsafe or unusable picture', function (Closure $file) {
     $this->postJson('/api/v1/profiles', profileData(['profile_picture' => $file()]))
