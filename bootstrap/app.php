@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\BookingConflict;
+use App\Exceptions\ProfileConflict;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -21,7 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
-        $exceptions->render(fn (BookingConflict $e) => response()->json(
+        $exceptions->render(fn (BookingConflict|ProfileConflict $e) => response()->json(
             ['message' => $e->getMessage()],
             409,
         ));

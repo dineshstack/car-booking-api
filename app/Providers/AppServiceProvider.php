@@ -5,9 +5,11 @@ namespace App\Providers;
 use App\Repositories\Contracts\BookingRepository;
 use App\Repositories\Contracts\CarRepository;
 use App\Repositories\Contracts\PaymentEventRepository;
+use App\Repositories\Contracts\ProfileRepository;
 use App\Repositories\Eloquent\EloquentBookingRepository;
 use App\Repositories\Eloquent\EloquentCarRepository;
 use App\Repositories\Eloquent\EloquentPaymentEventRepository;
+use App\Repositories\Eloquent\EloquentProfileRepository;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -25,6 +27,7 @@ class AppServiceProvider extends ServiceProvider
         CarRepository::class => EloquentCarRepository::class,
         BookingRepository::class => EloquentBookingRepository::class,
         PaymentEventRepository::class => EloquentPaymentEventRepository::class,
+        ProfileRepository::class => EloquentProfileRepository::class,
     ];
 
     /**

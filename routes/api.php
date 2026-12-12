@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AvailableCarsController;
 use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\PaymentWebhookController;
+use App\Http\Controllers\Api\ProfileController;
 use App\Http\Middleware\VerifyPaymentSignature;
 use Illuminate\Support\Facades\Route;
 
@@ -19,6 +20,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::post('bookings/{booking}/cancel', [BookingController::class, 'cancel'])
             ->can('cancel', 'booking')
             ->name('bookings.cancel');
+
+        Route::apiResource('profiles', ProfileController::class);
     });
 
     Route::post('webhooks/payments', PaymentWebhookController::class)

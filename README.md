@@ -1,20 +1,28 @@
 # Mini car-booking API
 
-A small car-rental API built with Laravel. Customers search for free cars, book one and cancel it. A payment provider's webhook marks the booking paid, and unpaid bookings expire after 30 minutes.
+A small car-rental API built with Laravel. Customers search for free cars, book one and cancel it. A payment provider's webhook marks the booking paid, and unpaid bookings expire after 30 minutes. Each user can also have a profile with contact details and a picture.
 
 It is also a worked example of the **repository pattern** in Laravel, and of problems real booking systems have: two people booking the same car at once, webhooks delivered twice, and a payment arriving while a booking is being cancelled.
 
-**Built with:** PHP 8.4.1+, Laravel 13, Sanctum (API tokens), SQLite and Pest.
+**Built with:** PHP 8.4.1+, Laravel 13, Sanctum (API tokens), MySQL 8 and Pest.
 
-**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Architecture](#architecture) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
+**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Architecture](#architecture) · [Profiles](#profiles-columns-and-validation) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
 
 ## Run it
 
+Create two MySQL databases, one for development and one for the tests:
+
+```sql
+CREATE DATABASE car_booking CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE car_booking_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+Then:
+
 ```bash
 composer install
-cp .env.example .env            # then set PAYMENT_WEBHOOK_SECRET
+cp .env.example .env            # then set DB_PORT, DB_USERNAME, DB_PASSWORD and PAYMENT_WEBHOOK_SECRET
 php artisan key:generate
-touch database/database.sqlite
 php artisan migrate --seed      # prints an API token for alice@ and bob@example.com
 php artisan serve
 php artisan queue:work          # processes payment webhooks
@@ -26,17 +34,33 @@ php artisan test
 
 | Method | Path | Auth | Responses |
 |---|---|---|---|
-| GET | `/api/cars/available?starts_at=&ends_at=&per_page=` | Bearer token | 200 (paginated), 422 |
-| POST | `/api/bookings` `{car_id, starts_at, ends_at}` | Bearer token | 201, 409 car taken, 422, 429 |
-| POST | `/api/bookings/{id}/cancel` | Bearer token | 200, 403 not yours, 409 not cancellable, 404 |
-| POST | `/api/webhooks/payments` | `X-Signature` HMAC | 200 (new or duplicate), 401, 422 |
+| GET | `/api/v1/cars/available?starts_at=&ends_at=&per_page=` | Bearer token | 200 (paginated), 422 |
+| POST | `/api/v1/bookings` `{car_id, starts_at, ends_at}` | Bearer token | 201, 409 car taken, 422, 429 |
+| POST | `/api/v1/bookings/{id}/cancel` | Bearer token | 200, 403 not yours, 409 not cancellable, 404 |
+| GET | `/api/v1/profiles?per_page=` | Bearer token | 200 (paginated), 422 |
+| POST | `/api/v1/profiles` | Bearer token | 201, 409 duplicate, 422 |
+| GET | `/api/v1/profiles/{id}` | Bearer token | 200, 404 |
+| PUT, PATCH | `/api/v1/profiles/{id}` | Bearer token | 200, 404, 409 duplicate, 422 |
+| DELETE | `/api/v1/profiles/{id}` | Bearer token | 204, 404 |
+| POST | `/api/v1/webhooks/payments` | `X-Signature` HMAC | 200 (new or duplicate), 401, 422 |
+
+**Versioning.** Every URL starts with `/api/v1`. Adding a field or an endpoint stays in v1. A change that would break existing clients goes in a new `v2` route group with its own controllers and resources, while actions and repositories are shared.
+
+Creating a profile with a picture:
+
+```bash
+curl -X POST localhost:8000/api/v1/profiles \
+  -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN" \
+  -F first_name=Sara -F last_name=Perera -F email=sara@example.com -F phone=+971501234567 \
+  -F birthday=1990-05-20 -F gender=female -F nationality=LK -F profile_picture=@photo.jpg
+```
 
 Sending a signed webhook by hand:
 
 ```bash
 BODY='{"event_id":"evt_123","type":"payment.succeeded","booking_id":1}'
 SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | awk '{print $NF}')
-curl -X POST localhost:8000/api/webhooks/payments \
+curl -X POST localhost:8000/api/v1/webhooks/payments \
   -H 'Content-Type: application/json' -H "X-Signature: $SIG" -d "$BODY"
 ```
 
@@ -59,10 +83,11 @@ HTTP request
 |---|---|
 | `app/Http` | Controllers, Form Requests, Resources and the webhook signature middleware |
 | `app/Policies` | Who may do what to a booking |
-| `app/Actions` | One class per use case: `CreateBooking`, `CancelBooking`, `RecordPaymentEvent` |
+| `app/Actions` | One class per use case: such as `CreateBooking` or `UpdateProfile` |
 | `app/Repositories/Contracts` | The repository interfaces |
 | `app/Repositories/Eloquent` | The classes that implement them with Eloquent |
 | `app/Jobs`, `app/Console/Commands` | Background work, which uses the same repositories |
+| `app/Rules`, `app/Support` | The country code rule, and storage of profile pictures |
 | `app/Models`, `app/Enums` | Relations, casts, shared query scopes and the booking statuses |
 
 ### The repository pattern
@@ -74,6 +99,7 @@ A repository is the one place that knows how a piece of data is stored and queri
 | `CarRepository` | `paginateAvailableBetween()`, `findAndLock()` |
 | `BookingRepository` | `findOrFail()`, `carIsTakenBetween()`, `createPending()`, `transition()`, `expirePendingCreatedBefore()` |
 | `PaymentEventRepository` | `recordOnce()`, `findAndLock()`, `markProcessed()` |
+| `ProfileRepository` | `paginate()`, `create()`, `update()`, `delete()` |
 
 `AppServiceProvider` connects each interface to its class:
 
@@ -82,10 +108,11 @@ public array $bindings = [
     CarRepository::class => EloquentCarRepository::class,
     BookingRepository::class => EloquentBookingRepository::class,
     PaymentEventRepository::class => EloquentPaymentEventRepository::class,
+    ProfileRepository::class => EloquentProfileRepository::class,
 ];
 ```
 
-### Example: what happens on `POST /api/bookings`
+### Example: what happens on `POST /api/v1/bookings`
 
 1. `auth:sanctum` checks the token, and the rate limiter counts the attempt.
 2. `StoreBookingRequest` validates the car and the dates (422 if they are wrong).
@@ -125,9 +152,9 @@ For a new repository, create the interface and its class, then add one line to `
 ### Rules this code follows
 
 - **Depend on the interface,** never on the Eloquent class. `tests/Unit/ArchitectureTest.php` fails if anything outside the providers uses one.
-- **Name methods after what the app needs.** There is no base repository with a generic `update()`, because that would let code skip the status check in `transition()`.
+- **Name methods after what the app needs.** There is no base repository with a generic `update()`, because that would let code skip the status check in `transition()`. Profiles have no such rule, so `ProfileRepository` does have plain `create()`, `update()` and `delete()`.
 - **Transactions belong to the action or job,** because one transaction spans more than one repository call.
-- **Simple reads can skip the action.** The car search has no business rules, so its controller calls the repository directly.
+- **Simple reads can skip the action.** The car search and the profile list have no business rules, so their controllers call the repository directly.
 - **Repositories return Eloquent models,** which Resources, policies and the queue already work with. The interfaces hide the queries, not Eloquent itself.
 - **Laravel's own lookups stay as they are.** Route model binding and the `exists` validation rules query the database directly.
 
@@ -135,6 +162,26 @@ For a new repository, create the interface and its class, then add one line to `
 
 - **What you gain:** queries live in one place, actions read as business rules, and a rule can be tested with stand-in repositories and no database rows (see `tests/Feature/Actions/CreateBookingPriceTest.php`).
 - **What it costs:** an extra interface and class per model. Eloquent already hides much of the database, so for an app this small, actions and model scopes alone would also work. The pattern pays off as more features share the same queries.
+
+## Profiles: columns and validation
+
+| Field | Column | Validation | Why |
+|---|---|---|---|
+| `user_id` | `BIGINT`, unique, foreign key | Must exist and have no profile yet. Defaults to the caller | The unique index guarantees one profile per user. It is set once, and updates ignore it. |
+| `first_name`, `last_name` | `VARCHAR(100)` | Required, up to 100 characters | No pattern check, because real names contain Arabic, Sinhala, spaces, hyphens and apostrophes. |
+| `email` | `VARCHAR(254)`, unique | Valid address, not used by another profile | 254 is the longest valid address. It is lowercased first, so `Sara@` and `sara@` count as the same one. |
+| `phone` | `VARCHAR(16)` | E.164, such as `+971501234567` | A number type would lose the `+`. Spaces, dashes, dots and brackets are removed and `00` becomes `+`, so every number is stored one way. |
+| `birthday` | `DATE` | `YYYY-MM-DD`, before today, within the last 120 years | A birthday has no time or time zone. |
+| `age` | None | Ignored if sent | Calculated from `birthday` on every read. A stored age is wrong after the next birthday, and MySQL does not allow the current date in a generated column. |
+| `gender` | `VARCHAR(20)` | `male`, `female`, `other`, `prefer_not_to_say` | The PHP enum holds the list, so a new value needs no `ALTER TABLE`, unlike a MySQL `ENUM`. |
+| `nationality` | `CHAR(2)` | One of the 249 ISO 3166-1 codes, such as `AE` | Free text would give "UAE", "Emirati" and "U.A.E." for one country. The client turns the code into a name in its own language. |
+| `profile_picture` | `VARCHAR(255)` path, nullable | Optional JPG, PNG or WebP, up to 2 MB, 100 to 4000 pixels a side | The file is on a storage disk and the database keeps only its path. The type is read from the content, and SVG is refused because it can carry scripts. |
+
+- **The profile email is not the login email.** It is contact information. Any logged-in user can edit profiles, so if this field changed the login email, one user could take over another's account.
+- **Pictures are private.** `profile_picture_url` is a signed link that works for 30 minutes. File names are random, and the client's file name is never used.
+- **Updates are partial.** PUT and PATCH both change only the fields that are sent. Sending `profile_picture` as null removes the picture, and leaving it out keeps it.
+- **Deleting is permanent.** The row and the picture are both removed, because this is personal data. A soft delete would keep it, and would also block the user and email from being used again.
+- **Simultaneous requests.** Two requests can pass the duplicate check at the same moment. The unique index stops the second one, which gets a 409 and has its uploaded file removed.
 
 ## Assumptions
 
@@ -145,13 +192,15 @@ For a new repository, create the interface and its class, then add one line to `
 - **Statuses.** New bookings start `pending`, and a successful payment moves them to `paid`. `confirmed` is for bookings confirmed without online payment (for example corporate accounts); no endpoint sets it here.
 - **Cancel** is for the owner only (403 for anyone else), and only while the booking is `pending` or `confirmed` (409 otherwise). Cancelling a paid booking needs a refund flow, which is out of scope.
 - **Webhook.** Only `payment.succeeded` changes a booking; other event types are stored and marked processed. A payment for a booking that is already cancelled or expired is not applied. It is logged as a warning so someone can issue a refund.
+- **Profile access.** Any logged-in user can list, view, change and delete every profile. That keeps the demo simple, but profiles hold personal data, so a real app would limit this to the owner and admins.
+- **Age** uses the UTC date. There is no minimum age on a profile, since a minimum age to rent is a booking rule.
 - **Limits.** Cars in `maintenance` are neither listed nor bookable. Booking attempts are limited to 10 a minute per user.
 
 ## Design notes
 
 - **No double booking.** `CreateBooking` locks the car row (`CarRepository::findAndLock()`, which uses `lockForUpdate`) inside `DB::transaction()`, re-checks for overlaps, then inserts.
   - It locks the car rather than the bookings because you cannot lock a row that does not exist yet. The car row works as a per-car mutex.
-  - SQLite has no row locks (Laravel drops `FOR UPDATE`), but it allows only one writer at a time. A concurrent duplicate therefore fails rather than double-booking. On MySQL or Postgres the row lock turns it into a clean 409.
+  - The tests and development both use MySQL, because SQLite ignores `lockForUpdate`. With several simultaneous requests for one car, the first gets a 201 and the others wait for the lock and then get a 409.
 - **One overlap rule.** The `Booking::blocking()` and `Booking::overlapping()` scopes are shared by the booking and car repositories, so booking and search apply the same rule. The `(car_id, starts_at, ends_at)` index serves that query, and `(status, created_at)` serves the expire command.
 - **Idempotent webhook.**
   - The HMAC is checked with `hash_equals` against the raw body, and a missing secret rejects every request.
@@ -170,5 +219,7 @@ For a new repository, create the interface and its class, then add one line to `
 - A refund flow for late payments and for cancelling paid bookings.
 - Booking rules: maximum length, minimum lead time, branch opening hours, one-way rentals.
 - Return 404 instead of 403 for other users' bookings, or use UUIDs, so IDs can't be enumerated.
-- A concurrency test against MySQL in CI that fires parallel requests.
-- OpenAPI docs, a `/api/v1` prefix, and Sanctum token abilities and expiry.
+- A CI test that fires parallel booking requests. So far that has only been checked by hand.
+- Profiles: a policy limiting access to the owner and admins, phone and email verification, and a queued job that resizes pictures and strips their location data.
+- A minimum driver age, checked against the profile when booking.
+- OpenAPI docs, and Sanctum token abilities and expiry.

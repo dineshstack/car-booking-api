@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Branch;
 use App\Models\Car;
+use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -27,5 +28,8 @@ class DatabaseSeeder extends Seeder
 
             $this->command->info("{$email} → {$token}");
         }
+
+        // Bob has none, so there is someone to create a profile for.
+        Profile::factory()->for(User::firstWhere('email', 'alice@example.com'))->create();
     }
 }
