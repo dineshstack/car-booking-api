@@ -1,6 +1,12 @@
 # Mini car-booking API
 
-Laravel 13, Sanctum, SQLite, Pest.
+A small car-rental API built with Laravel. Customers search for free cars, book one and cancel it. A payment provider's webhook marks the booking paid, and unpaid bookings expire after 30 minutes.
+
+It is also a worked example of the **repository pattern** in Laravel, and of problems real booking systems have: two people booking the same car at once, webhooks delivered twice, and a payment arriving while a booking is being cancelled.
+
+**Built with:** PHP 8.4.1+, Laravel 13, Sanctum (API tokens), SQLite and Pest.
+
+**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Architecture](#architecture) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
 
 ## Run it
 
@@ -34,6 +40,102 @@ curl -X POST localhost:8000/api/webhooks/payments \
   -H 'Content-Type: application/json' -H "X-Signature: $SIG" -d "$BODY"
 ```
 
+## Architecture
+
+The code is split into layers, and each layer has one job. A request passes through them in this order:
+
+```
+HTTP request
+  → Middleware and Policy    who is calling, and are they allowed?
+  → Form Request             is the input valid?
+  → Controller               passes the input on, returns the response
+  → Action                   the business rules and the transaction
+  → Repository interface     what the app needs from the database
+  → Eloquent repository      the actual query
+  → API Resource             shapes the JSON response
+```
+
+| Folder | What goes there |
+|---|---|
+| `app/Http` | Controllers, Form Requests, Resources and the webhook signature middleware |
+| `app/Policies` | Who may do what to a booking |
+| `app/Actions` | One class per use case: `CreateBooking`, `CancelBooking`, `RecordPaymentEvent` |
+| `app/Repositories/Contracts` | The repository interfaces |
+| `app/Repositories/Eloquent` | The classes that implement them with Eloquent |
+| `app/Jobs`, `app/Console/Commands` | Background work, which uses the same repositories |
+| `app/Models`, `app/Enums` | Relations, casts, shared query scopes and the booking statuses |
+
+### The repository pattern
+
+A repository is the one place that knows how a piece of data is stored and queried. The rest of the app asks for what it needs through an interface, and Laravel's service container supplies the class that does the work.
+
+| Interface | Methods |
+|---|---|
+| `CarRepository` | `paginateAvailableBetween()`, `findAndLock()` |
+| `BookingRepository` | `findOrFail()`, `carIsTakenBetween()`, `createPending()`, `transition()`, `expirePendingCreatedBefore()` |
+| `PaymentEventRepository` | `recordOnce()`, `findAndLock()`, `markProcessed()` |
+
+`AppServiceProvider` connects each interface to its class:
+
+```php
+public array $bindings = [
+    CarRepository::class => EloquentCarRepository::class,
+    BookingRepository::class => EloquentBookingRepository::class,
+    PaymentEventRepository::class => EloquentPaymentEventRepository::class,
+];
+```
+
+### Example: what happens on `POST /api/bookings`
+
+1. `auth:sanctum` checks the token, and the rate limiter counts the attempt.
+2. `StoreBookingRequest` validates the car and the dates (422 if they are wrong).
+3. `BookingController::store()` passes them to the `CreateBooking` action.
+4. `CreateBooking` opens a transaction and calls the repositories:
+   - `CarRepository::findAndLock()` locks the car, so a second request for it has to wait.
+   - `BookingRepository::carIsTakenBetween()` checks for an overlapping booking (409 if there is one).
+   - `BookingRepository::createPending()` saves the booking with its price.
+5. `BookingResource` turns the booking into JSON (201).
+
+### Adding a query
+
+Say you want to list a customer's bookings:
+
+1. Add the method to the interface, `app/Repositories/Contracts/BookingRepository.php`:
+
+   ```php
+   /** @return LengthAwarePaginator<int, Booking> */
+   public function paginateForUser(int $userId, int $perPage): LengthAwarePaginator;
+   ```
+
+2. Write the query in `app/Repositories/Eloquent/EloquentBookingRepository.php`:
+
+   ```php
+   public function paginateForUser(int $userId, int $perPage): LengthAwarePaginator
+   {
+       return Booking::query()->where('user_id', $userId)->latest()->paginate($perPage);
+   }
+   ```
+
+   Both files import `Illuminate\Contracts\Pagination\LengthAwarePaginator`.
+
+3. Type-hint `BookingRepository` in your controller or action. The container injects the Eloquent class.
+
+For a new repository, create the interface and its class, then add one line to `$bindings`.
+
+### Rules this code follows
+
+- **Depend on the interface,** never on the Eloquent class. `tests/Unit/ArchitectureTest.php` fails if anything outside the providers uses one.
+- **Name methods after what the app needs.** There is no base repository with a generic `update()`, because that would let code skip the status check in `transition()`.
+- **Transactions belong to the action or job,** because one transaction spans more than one repository call.
+- **Simple reads can skip the action.** The car search has no business rules, so its controller calls the repository directly.
+- **Repositories return Eloquent models,** which Resources, policies and the queue already work with. The interfaces hide the queries, not Eloquent itself.
+- **Laravel's own lookups stay as they are.** Route model binding and the `exists` validation rules query the database directly.
+
+### Is it worth it?
+
+- **What you gain:** queries live in one place, actions read as business rules, and a rule can be tested with stand-in repositories and no database rows (see `tests/Feature/Actions/CreateBookingPriceTest.php`).
+- **What it costs:** an extra interface and class per model. Eloquent already hides much of the database, so for an app this small, actions and model scopes alone would also work. The pattern pays off as more features share the same queries.
+
 ## Assumptions
 
 - **Time.** Stored and returned in UTC. Clients send ISO 8601; an offset such as `+04:00` is converted, and a time without one is read as UTC.
@@ -47,12 +149,6 @@ curl -X POST localhost:8000/api/webhooks/payments \
 
 ## Design notes
 
-- **Thin controllers.** Validation lives in Form Requests, authorization in `BookingPolicy` (on the route via `->can()`), business rules in `app/Actions`, database queries in `app/Repositories`, and output shape in API Resources.
-- **Repositories.** Actions, the job, the command and the search controller depend on the interfaces in `app/Repositories/Contracts`. `AppServiceProvider::$bindings` maps each one to its Eloquent class.
-  - Methods are named after what the app needs (`carIsTakenBetween`, `transition`, `recordOnce`), so there is no generic `all()`/`update()` base class.
-  - Transactions stay in the actions and the job, because one transaction spans more than one repository call.
-  - Repositories return Eloquent models, which API Resources, policies and the queue already work with. The interfaces hide the queries, not Eloquent itself.
-  - Route model binding and the `exists` validation rules still query through Laravel directly.
 - **No double booking.** `CreateBooking` locks the car row (`CarRepository::findAndLock()`, which uses `lockForUpdate`) inside `DB::transaction()`, re-checks for overlaps, then inserts.
   - It locks the car rather than the bookings because you cannot lock a row that does not exist yet. The car row works as a per-car mutex.
   - SQLite has no row locks (Laravel drops `FOR UPDATE`), but it allows only one writer at a time. A concurrent duplicate therefore fails rather than double-booking. On MySQL or Postgres the row lock turns it into a clean 409.
