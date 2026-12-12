@@ -21,9 +21,17 @@ final class CountryCode implements ValidationRule
         TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
         CODES;
 
+    /**
+     * @return list<string>
+     */
+    public static function all(): array
+    {
+        return preg_split('/\s+/', self::CODES);
+    }
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        if (! is_string($value) || ! in_array($value, preg_split('/\s+/', self::CODES), true)) {
+        if (! is_string($value) || ! in_array($value, self::all(), true)) {
             $fail('The :attribute must be a two-letter ISO country code, such as AE.');
         }
     }

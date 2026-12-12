@@ -1,12 +1,12 @@
 # Mini car-booking API
 
-A small car-rental API built with Laravel. Customers search for free cars, book one and cancel it. A payment provider's webhook marks the booking paid, and unpaid bookings expire after 30 minutes. Each user can also have a profile with contact details and a picture.
+A small car-rental API built with Laravel. Customers search for free cars, book one and cancel it. A payment provider's webhook marks the booking paid, and unpaid bookings expire after 30 minutes. Each user can also have a profile with contact details and a picture, managed from Blade and jQuery pages that call the API.
 
 It is also a worked example of the **repository pattern** in Laravel, and of problems real booking systems have: two people booking the same car at once, webhooks delivered twice, and a payment arriving while a booking is being cancelled.
 
-**Built with:** PHP 8.4.1+, Laravel 13, Sanctum (API tokens), MySQL 8 and Pest.
+**Built with:** PHP 8.4.1+, Laravel 13, Sanctum (API tokens), MySQL 8 and Pest. The pages use Blade, jQuery 4, Tailwind 4 and Vite.
 
-**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Response format](#response-format) · [Architecture](#architecture) · [Profiles](#profiles-columns-and-validation) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
+**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Response format](#response-format) · [Architecture](#architecture) · [Profiles](#profiles-columns-and-validation) · [Profile pages](#profile-pages-blade-and-jquery) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
 
 ## Run it
 
@@ -23,8 +23,9 @@ Then:
 composer install
 cp .env.example .env            # then set DB_PORT, DB_USERNAME, DB_PASSWORD and PAYMENT_WEBHOOK_SECRET
 php artisan key:generate
-php artisan migrate --seed      # prints an API token for alice@ and bob@example.com
-php artisan serve
+php artisan migrate --seed      # prints an API token for alice@ and bob@example.com. Put one in .env as API_TOKEN
+npm install && npm run build    # builds the profile pages
+php artisan serve               # then open http://localhost:8000/profiles
 php artisan queue:work          # processes payment webhooks
 php artisan schedule:work       # runs bookings:expire every minute
 php artisan test
@@ -221,6 +222,54 @@ For a new repository, create the interface and its class, then add one line to `
 - **Updates are partial.** PUT and PATCH both change only the fields that are sent. Sending `profile_picture` as null removes the picture, and leaving it out keeps it.
 - **Deleting is permanent.** The row and the picture are both removed, because this is personal data. A soft delete would keep it, and would also block the user and email from being used again.
 - **Simultaneous requests.** Two requests can pass the duplicate check at the same moment. The unique index stops the second one, which gets a 409 and has its uploaded file removed.
+
+## Profile pages (Blade and jQuery)
+
+![The profile list, with a picture or initials, contact details, birthday, age, gender and nationality for each person](docs/images/profile-list.png)
+
+| Edit a profile | Delete asks first |
+|---|---|
+| ![The edit form, filled in with one person's details](docs/images/profile-form.png) | ![A window asking to confirm before a profile is deleted](docs/images/delete-profile.png) |
+
+| Page | What it does |
+|---|---|
+| `/profiles` | Lists the profiles, page by page, and deletes one after asking |
+| `/profiles/create` | Adds a profile |
+| `/profiles/{id}/edit` | Changes a profile |
+
+Blade draws the empty page. jQuery then loads and saves the data through `/api/v1`, like any other client of the API.
+
+### How the token reaches the API
+
+There is no login page. The pages use one token, printed by the seeder:
+
+```
+.env                     API_TOKEN="1|abc..."        in quotes
+  → config/services.php  'token' => env('API_TOKEN')
+  → layout.blade.php     window.API_TOKEN = @js(config('services.api.token'));
+  → api.js               $.ajaxSetup({ headers: { Authorization: `Bearer ${window.API_TOKEN}` } })
+```
+
+`$.ajaxSetup` adds the header to every `$.ajax` call, so no other file deals with the token. Seeding again makes new tokens, so update `.env` afterwards. If you cached the config, run `php artisan config:clear`.
+
+> **For local use and demos only.** The token is in the page source, so anyone who can open the page can copy it and use the API as that user. A public site needs a login, for example Sanctum's cookie login, which keeps tokens out of the page.
+
+### The files
+
+| File | Job |
+|---|---|
+| `resources/views/components/layout.blade.php` | The page frame, and the token |
+| `resources/views/components/field.blade.php` | A label, an input and the place for its error |
+| `resources/views/profiles/` | The list, and one form shared by add and edit |
+| `resources/js/api.js` | Calls the API, and shows messages |
+| `resources/js/helpers.js` | Works out the age, and turns `AE` into a country name |
+| `resources/js/profile-list.js` | List, paging and delete |
+| `resources/js/profile-form.js` | Add and edit |
+
+- **The API does the validation.** On a 422, `profile-form.js` puts each message from `errors` under the field with the same name. The rules are not repeated in JavaScript.
+- **Age fills in from the birthday** and can still be typed over. When editing, it is worked out again, because the saved age may be out of date.
+- **Values go into the page with `.text()`, never `.html()`,** so a name containing HTML is shown as text and cannot run as a script.
+- **Deleting asks first,** in a `<dialog>`. Cancel has the focus, so pressing Enter by accident deletes nothing.
 
 ## Assumptions
 

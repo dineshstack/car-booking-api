@@ -14,6 +14,11 @@ return [
     |
     */
 
+    // The token the Blade pages send to our own API.
+    'api' => [
+        'token' => env('API_TOKEN'),
+    ],
+
     'payments' => [
         'webhook_secret' => env('PAYMENT_WEBHOOK_SECRET'),
     ],
