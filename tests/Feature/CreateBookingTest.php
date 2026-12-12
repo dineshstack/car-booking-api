@@ -15,7 +15,7 @@ beforeEach(function () {
 
 function bookCar(Car $car, string $startsAt, string $endsAt)
 {
-    return test()->postJson('/api/bookings', [
+    return test()->postJson('/api/v1/bookings', [
         'car_id' => $car->id,
         'starts_at' => $startsAt,
         'ends_at' => $endsAt,
@@ -88,7 +88,7 @@ it('ignores cancelled and expired bookings in the overlap check', function () {
 });
 
 it('returns 422 for bad dates', function (array $dates, string $invalidField) {
-    $this->postJson('/api/bookings', ['car_id' => $this->car->id, ...$dates])
+    $this->postJson('/api/v1/bookings', ['car_id' => $this->car->id, ...$dates])
         ->assertUnprocessable()
         ->assertJsonValidationErrors($invalidField);
 })->with([

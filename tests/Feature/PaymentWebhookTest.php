@@ -16,7 +16,7 @@ function sendWebhook(array $payload, ?string $signature = null)
 {
     $body = json_encode($payload);
 
-    return test()->call('POST', '/api/webhooks/payments', server: [
+    return test()->call('POST', '/api/v1/webhooks/payments', server: [
         'CONTENT_TYPE' => 'application/json',
         'HTTP_ACCEPT' => 'application/json',
         'HTTP_X_SIGNATURE' => $signature ?? hash_hmac('sha256', $body, 'test-secret'),

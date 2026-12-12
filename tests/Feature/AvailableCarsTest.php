@@ -13,7 +13,7 @@ beforeEach(function () {
 
 function searchCars(array $query = [])
 {
-    return test()->getJson('/api/cars/available?'.http_build_query([
+    return test()->getJson('/api/v1/cars/available?'.http_build_query([
         'starts_at' => '2026-12-10T10:00:00Z',
         'ends_at' => '2026-12-12T10:00:00Z',
         ...$query,
