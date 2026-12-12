@@ -2,13 +2,13 @@
 
 namespace App\Exceptions;
 
-use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * Another request took the same user or email between validation and saving.
- * Rendered as 409 Conflict in bootstrap/app.php.
+ * The parent class makes it a 409 response, and keeps it out of the error log.
  */
-final class ProfileConflict extends RuntimeException
+final class ProfileConflict extends ConflictHttpException
 {
     public static function alreadyExists(): self
     {

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Actions\RecordPaymentEvent;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\PaymentWebhookRequest;
+use App\Http\Responses\ApiResponse;
 use Illuminate\Http\JsonResponse;
 
 class PaymentWebhookController extends Controller
@@ -21,6 +22,6 @@ class PaymentWebhookController extends Controller
             $request->json()->all(),
         );
 
-        return response()->json(['received' => true, 'duplicate' => ! $isNew]);
+        return ApiResponse::success('Payment event received.', ['duplicate' => ! $isNew]);
     }
 }

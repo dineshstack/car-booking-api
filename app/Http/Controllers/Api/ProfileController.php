@@ -10,39 +10,43 @@ use App\Http\Requests\ListProfilesRequest;
 use App\Http\Requests\StoreProfileRequest;
 use App\Http\Requests\UpdateProfileRequest;
 use App\Http\Resources\ProfileResource;
+use App\Http\Responses\ApiResponse;
 use App\Models\Profile;
 use App\Repositories\Contracts\ProfileRepository;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Http\Response;
+use Illuminate\Http\JsonResponse;
 
 class ProfileController extends Controller
 {
-    public function index(ListProfilesRequest $request, ProfileRepository $profiles): AnonymousResourceCollection
+    public function index(ListProfilesRequest $request, ProfileRepository $profiles): JsonResponse
     {
-        return ProfileResource::collection(
-            $profiles->paginate($request->integer('per_page', 15))->withQueryString(),
-        );
+        $page = $profiles->paginate($request->integer('per_page', 15))->withQueryString();
+
+        return ApiResponse::success('Profiles retrieved.', ProfileResource::collection($page));
     }
 
-    public function store(StoreProfileRequest $request, CreateProfile $createProfile): ProfileResource
+    public function store(StoreProfileRequest $request, CreateProfile $createProfile): JsonResponse
     {
-        return ProfileResource::make($createProfile->handle($request->validated()));
+        $profile = $createProfile->handle($request->validated());
+
+        return ApiResponse::success('Profile created.', ProfileResource::make($profile), 201);
     }
 
-    public function show(Profile $profile): ProfileResource
+    public function show(Profile $profile): JsonResponse
     {
-        return ProfileResource::make($profile);
+        return ApiResponse::success('Profile retrieved.', ProfileResource::make($profile));
     }
 
-    public function update(UpdateProfileRequest $request, Profile $profile, UpdateProfile $updateProfile): ProfileResource
+    public function update(UpdateProfileRequest $request, Profile $profile, UpdateProfile $updateProfile): JsonResponse
     {
-        return ProfileResource::make($updateProfile->handle($profile, $request->validated()));
+        $profile = $updateProfile->handle($profile, $request->validated());
+
+        return ApiResponse::success('Profile updated.', ProfileResource::make($profile));
     }
 
-    public function destroy(Profile $profile, DeleteProfile $deleteProfile): Response
+    public function destroy(Profile $profile, DeleteProfile $deleteProfile): JsonResponse
     {
         $deleteProfile->handle($profile);
 
-        return response()->noContent();
+        return ApiResponse::success('Profile deleted.');
     }
 }

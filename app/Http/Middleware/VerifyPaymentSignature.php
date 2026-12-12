@@ -20,7 +20,7 @@ class VerifyPaymentSignature
         // Fail closed if the secret is not configured. hash_equals() compares in
         // constant time, so response timing does not leak the expected signature.
         if ($secret === '' || ! hash_equals($expected, $signature)) {
-            return response()->json(['message' => 'Invalid signature.'], 401);
+            abort(401, 'Invalid signature.');
         }
 
         return $next($request);

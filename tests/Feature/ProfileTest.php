@@ -301,7 +301,7 @@ it('replaces, keeps or removes the picture', function () {
 it('deletes the profile and its picture, after which it can be created again', function () {
     $this->postJson('/api/v1/profiles', profileData(['profile_picture' => picture()]))->assertCreated();
 
-    $this->deleteJson('/api/v1/profiles/'.Profile::sole()->id)->assertNoContent();
+    $this->deleteJson('/api/v1/profiles/'.Profile::sole()->id)->assertOk();
 
     expect(Profile::count())->toBe(0)->and(Storage::allFiles())->toBe([]);
     $this->postJson('/api/v1/profiles', profileData())->assertCreated();

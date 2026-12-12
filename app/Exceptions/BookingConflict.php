@@ -2,13 +2,13 @@
 
 namespace App\Exceptions;
 
-use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * The request is valid, but the booking's current state does not allow it.
- * Rendered as 409 Conflict in bootstrap/app.php.
+ * The parent class makes it a 409 response, and keeps it out of the error log.
  */
-final class BookingConflict extends RuntimeException
+final class BookingConflict extends ConflictHttpException
 {
     public static function carUnavailable(): self
     {

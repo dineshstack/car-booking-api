@@ -1,7 +1,6 @@
 <?php
 
-use App\Exceptions\BookingConflict;
-use App\Exceptions\ProfileConflict;
+use App\Exceptions\ApiExceptionHandler;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -15,15 +14,15 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // There is no login page to send guests to, so they get a 401 instead.
+        $middleware->redirectGuestsTo(fn () => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
-        $exceptions->render(fn (BookingConflict|ProfileConflict $e) => response()->json(
-            ['message' => $e->getMessage()],
-            409,
-        ));
+        $exceptions->render(
+            fn (Throwable $e, Request $request) => $request->is('api/*') ? ApiExceptionHandler::render($e) : null,
+        );
     })->create();

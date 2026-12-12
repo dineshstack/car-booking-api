@@ -7,14 +7,13 @@ use App\Actions\CreateBooking;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreBookingRequest;
 use App\Http\Resources\BookingResource;
+use App\Http\Responses\ApiResponse;
 use App\Models\Booking;
+use Illuminate\Http\JsonResponse;
 
 class BookingController extends Controller
 {
-    /**
-     * Returns 201: Laravel sets it because the booking was just created.
-     */
-    public function store(StoreBookingRequest $request, CreateBooking $createBooking): BookingResource
+    public function store(StoreBookingRequest $request, CreateBooking $createBooking): JsonResponse
     {
         $booking = $createBooking->handle(
             $request->user(),
@@ -23,14 +22,16 @@ class BookingController extends Controller
             $request->endsAt(),
         );
 
-        return BookingResource::make($booking);
+        return ApiResponse::success('Booking created.', BookingResource::make($booking), 201);
     }
 
     /**
      * BookingPolicy::cancel() runs before this, via ->can() on the route.
      */
-    public function cancel(Booking $booking, CancelBooking $cancelBooking): BookingResource
+    public function cancel(Booking $booking, CancelBooking $cancelBooking): JsonResponse
     {
-        return BookingResource::make($cancelBooking->handle($booking));
+        $booking = $cancelBooking->handle($booking);
+
+        return ApiResponse::success('Booking cancelled.', BookingResource::make($booking));
     }
 }

@@ -31,7 +31,7 @@ function paymentSucceeded(Booking $booking, string $eventId = 'evt_123'): array
 it('marks the booking paid for a signed payment.succeeded event', function () {
     sendWebhook(paymentSucceeded($this->booking))
         ->assertOk()
-        ->assertJson(['received' => true, 'duplicate' => false]);
+        ->assertJsonPath('data.duplicate', false);
 
     expect($this->booking->fresh()->status)->toBe(BookingStatus::Paid)
         ->and(PaymentEvent::sole()->processed_at)->not->toBeNull();
@@ -63,8 +63,8 @@ it('rejects every request when the webhook secret is not configured', function (
 it('stores and queues a duplicate delivery only once', function () {
     Queue::fake();
 
-    sendWebhook(paymentSucceeded($this->booking))->assertJson(['duplicate' => false]);
-    sendWebhook(paymentSucceeded($this->booking))->assertOk()->assertJson(['duplicate' => true]);
+    sendWebhook(paymentSucceeded($this->booking))->assertJsonPath('data.duplicate', false);
+    sendWebhook(paymentSucceeded($this->booking))->assertOk()->assertJsonPath('data.duplicate', true);
 
     expect(PaymentEvent::count())->toBe(1);
     Queue::assertPushed(MarkBookingAsPaid::class, 1);

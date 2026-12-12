@@ -11,3 +11,7 @@ arch('only the service provider knows the Eloquent repositories')
 arch('controllers do not touch the database')
     ->expect('App\Http\Controllers')
     ->not->toUse('Illuminate\Support\Facades\DB');
+
+arch('every API controller answers through ApiResponse')
+    ->expect('App\Http\Controllers\Api')
+    ->toUse('App\Http\Responses\ApiResponse');

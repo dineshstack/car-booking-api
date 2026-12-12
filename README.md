@@ -6,7 +6,7 @@ It is also a worked example of the **repository pattern** in Laravel, and of pro
 
 **Built with:** PHP 8.4.1+, Laravel 13, Sanctum (API tokens), MySQL 8 and Pest.
 
-**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Architecture](#architecture) · [Profiles](#profiles-columns-and-validation) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
+**Contents:** [Run it](#run-it) · [Endpoints](#endpoints) · [Response format](#response-format) · [Architecture](#architecture) · [Profiles](#profiles-columns-and-validation) · [Assumptions](#assumptions) · [Design notes](#design-notes) · [What I'd add next](#what-id-add-next)
 
 ## Run it
 
@@ -41,7 +41,7 @@ php artisan test
 | POST | `/api/v1/profiles` | Bearer token | 201, 409 duplicate, 422 |
 | GET | `/api/v1/profiles/{id}` | Bearer token | 200, 404 |
 | PUT, PATCH | `/api/v1/profiles/{id}` | Bearer token | 200, 404, 409 duplicate, 422 |
-| DELETE | `/api/v1/profiles/{id}` | Bearer token | 204, 404 |
+| DELETE | `/api/v1/profiles/{id}` | Bearer token | 200, 404 |
 | POST | `/api/v1/webhooks/payments` | `X-Signature` HMAC | 200 (new or duplicate), 401, 422 |
 
 **Versioning.** Every URL starts with `/api/v1`. Adding a field or an endpoint stays in v1. A change that would break existing clients goes in a new `v2` route group with its own controllers and resources, while actions and repositories are shared.
@@ -64,6 +64,41 @@ curl -X POST localhost:8000/api/v1/webhooks/payments \
   -H 'Content-Type: application/json' -H "X-Signature: $SIG" -d "$BODY"
 ```
 
+## Response format
+
+Every response has `success` and `message`, so a client can handle all endpoints the same way.
+
+A success has `data`, which is `null` when there is nothing to return:
+
+```json
+{ "success": true, "message": "Profile retrieved.", "data": { "id": 1, "first_name": "Sara" } }
+```
+
+A list also has `links` and `meta` for paging. An error has no `data`, and a 422 adds `errors` with the messages for each field:
+
+```json
+{ "success": false, "message": "The age does not match the birthday.", "errors": { "age": ["The age does not match the birthday."] } }
+```
+
+| Status | When |
+|---|---|
+| 200, 201 | It worked. 201 means something was created |
+| 401 | No API token, a wrong one, or a bad webhook signature |
+| 403 | Logged in, but not allowed |
+| 404 | The record or URL does not exist |
+| 405 | The URL exists, but not with this method |
+| 409 | The input is fine, but the current state does not allow it, such as a car that is already booked |
+| 422 | The input is wrong |
+| 429 | Too many requests. The `Retry-After` header says how many seconds to wait |
+| 500 | A bug. The details are logged and never sent to the client |
+
+How the code does it:
+
+- **`ApiResponse`** is the only class that knows the format. Controllers call `ApiResponse::success('Profile created.', ProfileResource::make($profile), 201)`.
+- **`ApiExceptionHandler`** turns every exception into an error response. Controllers and actions never build one, they throw: `throw BookingConflict::carUnavailable()`, or `abort(403, 'Reason')`.
+- **Why a class and not a trait?** Most errors happen outside controllers, for example in validation or the token check. A static method can be called from anywhere.
+- **With `APP_DEBUG=true`,** a 500 shows Laravel's full error and stack trace instead, to help while developing.
+
 ## Architecture
 
 The code is split into layers, and each layer has one job. A request passes through them in this order:
@@ -76,12 +111,14 @@ HTTP request
   → Action                   the business rules and the transaction
   → Repository interface     what the app needs from the database
   → Eloquent repository      the actual query
-  → API Resource             shapes the JSON response
+  → API Resource             picks the fields to return
+  → ApiResponse              wraps them in the standard format
 ```
 
 | Folder | What goes there |
 |---|---|
-| `app/Http` | Controllers, Form Requests, Resources and the webhook signature middleware |
+| `app/Http` | Controllers, Form Requests, Resources, the response format and the webhook signature middleware |
+| `app/Exceptions` | Business errors such as `BookingConflict`, and the handler that turns exceptions into responses |
 | `app/Policies` | Who may do what to a booking |
 | `app/Actions` | One class per use case: such as `CreateBooking` or `UpdateProfile` |
 | `app/Repositories/Contracts` | The repository interfaces |
@@ -121,7 +158,7 @@ public array $bindings = [
    - `CarRepository::findAndLock()` locks the car, so a second request for it has to wait.
    - `BookingRepository::carIsTakenBetween()` checks for an overlapping booking (409 if there is one).
    - `BookingRepository::createPending()` saves the booking with its price.
-5. `BookingResource` turns the booking into JSON (201).
+5. `BookingResource` picks the fields, and `ApiResponse::success()` sends them with a 201.
 
 ### Adding a query
 
